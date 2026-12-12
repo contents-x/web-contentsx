@@ -107,7 +107,7 @@
   function backdrop() {
     if (root.closest('.cxg-stage')) { root.classList.add('cxcs--on-stage'); return; }
     var poster = document.querySelector('.cxg-reel__poster');
-    var src = poster && window.cxDom.safeImage(poster.currentSrc || poster.getAttribute('src'));
+    var src = poster && window.cxDom.safeImage(poster.getAttribute('src') || poster.currentSrc);   // as written in the HTML (a /material/ path or https)
     var box = root.querySelector('[data-cxcs-backdrop]');
     if (!src || !box) return;
     var img = el('img', 'cxcs-backdrop__img');

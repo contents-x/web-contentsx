@@ -9,6 +9,7 @@ installed Google Chrome instead of Playwright's Chromium.
 import argparse
 import html
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -25,6 +26,10 @@ args = parser.parse_args()
 out = Path(args.artifacts)
 out.mkdir(parents=True, exist_ok=True)
 PAGE = args.url.rstrip('/') + '/services/creative-x/'
+ROOT = Path(__file__).resolve().parent.parent
+# The site's own reel and poster (data/service-groups.json heroMedia): what plays when WordPress has no HERO video.
+OWN = next(g['heroMedia'] for g in json.loads((ROOT / 'data' / 'service-groups.json').read_text(encoding='utf-8')) if g['id'] == 'creative')
+OWN_REEL, OWN_POSTER = OWN['videos'][0]['src'], OWN['poster']
 widths = [320, 375, 390, 412, 768, 1024, 1280, 1440, 1920]
 
 
@@ -35,7 +40,7 @@ def png(w, h, rgb):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
 
 
-POSTER = png(320, 180, (236, 236, 240))   # a light picture: the shade must keep the white copy readable
+POSTER = png(320, 180, (236, 236, 240))   # a light picture (in place of the HERO poster): the shade must keep the white copy readable
 THUMB = png(160, 90, (60, 80, 120))
 
 
@@ -79,11 +84,14 @@ def load(page, viewer=VIEWER, fail=False, sources=None, wait=900):
             if not VIDEO[ext] or 'broken' in u:
                 return r.fulfill(status=404, body='')
             return r.fulfill(status=200, content_type=f'video/{ext}', body=VIDEO[ext])
+        if u.split('?')[0].endswith(OWN_POSTER):
+            return r.fulfill(status=200, content_type='image/png', body=POSTER)
         if u.startswith('https://i.ytimg.com/'):
-            return r.fulfill(status=200, content_type='image/png', body=POSTER if 'zKvRR8xT_zY' in u else THUMB)
+            return r.fulfill(status=200, content_type='image/png', body=THUMB)
         if sources is not None and u.split('#')[0] == PAGE:
             res = r.fetch()
-            text = res.text().replace('data-sources="[]"', 'data-sources="' + html.escape(json.dumps(sources)) + '"')
+            text, n = re.subn(r'data-sources="[^"]*"', lambda m: 'data-sources="' + html.escape(json.dumps(sources)) + '"', res.text())
+            assert n == 1, n
             return r.fulfill(response=res, body=text)
         if u.startswith(('http://127.0.0.1:', 'https://fonts.googleapis.com/', 'https://fonts.gstatic.com/')):
             return r.continue_()
@@ -118,7 +126,7 @@ def blur_px(value):
 with sync_playwright() as p:
     browser = p.chromium.launch(channel=args.channel) if args.channel else p.chromium.launch()
 
-    # ---------- layout and scroll at every width (poster only, as published today) ----------
+    # ---------- layout and scroll at every width (the site's own reel, as published on 2026-12-13) ----------
     for width in widths:
         height = 900 if width > 768 else 844
         page = browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
@@ -128,7 +136,8 @@ with sync_playwright() as p:
         s = state(page)
         assert s['live'] and s['position'] == 'fixed', (width, s)
         assert abs(s['hero']['height'] - max(height, 560)) <= 1, (width, s['hero'])
-        assert s['blur'] == 'none' and s['fade'] == 1 and s['copy'] == 1 and not s['src'] and not s['toggle'], (width, s)
+        assert s['blur'] == 'none' and s['fade'] == 1 and s['copy'] == 1 and s['src'].endswith(OWN_REEL), (width, s)
+        assert (s['playing'] and s['toggle']) if HAS_VIDEO else not s['toggle'], (width, s)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'horizontal overflow at {width}px'
         box = page.evaluate("""() => {
           const r = s => document.querySelector(s).getBoundingClientRect();
@@ -240,7 +249,7 @@ with sync_playwright() as p:
             page.screenshot(path=str(out / f'{width}-hero-video.png'))
             page.close()
 
-        # Static sources (data/service-groups.json → data-sources) when WordPress has none; WebM first.
+        # Other static sources (data/service-groups.json → data-sources) when WordPress has none; WebM first.
         page = browser.new_page(viewport={'width': 1280, 'height': 800})
         load(page, sources=[{'src': '/material/service-2026/test-reel.webm', 'type': 'video/webm'}], wait=1500)
         s = state(page)
@@ -256,17 +265,17 @@ with sync_playwright() as p:
     else:
         print('ffmpeg not found: playback checks skipped')
 
-    # Untrusted WordPress rows are ignored (other hosts, other types, plain http).
+    # Untrusted WordPress rows are ignored (other hosts, other types, plain http): the site's own reel plays.
     page = browser.new_page(viewport={'width': 1280, 'height': 800})
     load(page, viewer=VIEWER + [dict(HERO, src='https://evil.example.com/reel.mp4'), dict(HERO, type='bizvideo'),
                                 dict(HERO, src='http://cms.contentsx.jp/wp-content/uploads/reel.mp4')])
-    assert not state(page)['src']
+    assert state(page)['src'].endswith(OWN_REEL), state(page)
     page.close()
 
-    # WordPress down: poster and scroll effect stay; WORKS says so.
+    # WordPress down: the site's own reel and the scroll effect stay; WORKS says so.
     page = browser.new_page(viewport={'width': 1280, 'height': 800})
     load(page, fail=True)
-    assert state(page)['live'] and '作品を読み込めませんでした' in page.locator('#works .cxw-message').inner_text()
+    assert state(page)['live'] and state(page)['src'].endswith(OWN_REEL) and '作品を読み込めませんでした' in page.locator('#works .cxw-message').inner_text()
     page.close()
 
     # Save-Data: scroll effect on the poster, no video.

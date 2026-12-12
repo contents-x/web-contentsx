@@ -14,10 +14,12 @@
     "summary": "マンガ・アニメ・映像で、商品やサービスの価値を伝えます。",
     "heroMedia": {
       "wpType": "creative_hero",
-      "poster": "https://i.ytimg.com/vi/zKvRR8xT_zY/maxres1.jpg",
-      "posterWidth": 1280,
-      "posterHeight": 720,
-      "videos": []
+      "poster": "/material/service-2026/creative-hero/cx-hero-reel-poster.jpg",
+      "posterWidth": 1664,
+      "posterHeight": 936,
+      "videos": [
+        { "src": "/material/service-2026/creative-hero/cx-hero-reel.mp4" }
+      ]
     }
   }
 ]
