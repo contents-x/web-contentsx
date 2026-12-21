@@ -11,6 +11,7 @@ import html
 import json
 import re
 import sys
+import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import date
@@ -94,8 +95,8 @@ def json_text(s):
 
 # WordPress の値は管理画面の乗っ取りで書き換えられうる前提で扱う（docs/operations/SECURITY.md P1）。
 # サムネイルは meta 属性・JSON-LD・CSS url() の3か所にそのまま入るため、エスケープではなく
-# 「許可したホストの https で、引用符・括弧・空白・山かっこ・バックスラッシュを含まない」URLだけを通す。
-SAFE_IMAGE_URL = re.compile(r"^https://(?:cms\.)?contentsx\.jp/[^\s\"'<>\\()]*$")
+# 「許可したホストの https で、引用符・括弧・空白・山かっこ・バックスラッシュ・&（文字参照で括弧を作れる）を含まない」URLだけを通す。
+SAFE_IMAGE_URL = re.compile(r"^https://(?:cms\.)?contentsx\.jp/[^\s\"'<>\\()&]*\Z")
 DEFAULT_THUMB = "https://contentsx.jp/material/images/og/og-index.webp"
 
 
@@ -109,7 +110,7 @@ def safe_image_url(u, fallback=""):
 def safe_slug(s):
     """URL パス用のスラッグ。区切り・引用符・山かっこを含むものは使わない"""
     # index は一覧ページ（column/index.html）と重なるので使わない
-    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%]", s) or s in (".", "..", "index"):
+    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%]", s) or s in (".", "..") or s.lower().rstrip(".") == "index":
         return ""
     return s
 
@@ -132,16 +133,23 @@ def prune_stale_pages(out_dir, live_slugs, *, allow_many=False):
     """WordPress の一覧から外れたコラムのページを消す（取り下げた記事を公開し続けない）。
 
     消すのは out_dir 直下の .html だけで、index.html は残す。一覧が空のとき（取得の失敗・設定の誤り）は何も消さない。
-    一度に消す数が多いとき（3件を超え、かつ今あるページの半分を超える）は、一覧の取り違えで全部消す事故を防ぐため、
+    今あるページと一覧が1件も重ならないとき・一度に消す数が多いとき（3件を超え、かつ今あるページの半分を超える）は、一覧の取り違えで全部消す事故を防ぐため、
     allow_many が無ければ消さずに警告だけ出す。戻り値は (消したファイル名, 消さずに残したファイル名)。
     """
-    live = {f"{slug}.html" for slug in live_slugs}
+    def key(name):
+        # macOS とLinux でファイル名の扱い（濁点の表し方・大文字小文字）が違っても、同じページを別物と見なさない
+        return unicodedata.normalize("NFC", name).lower()
+
+    live = {key(f"{slug}.html") for slug in live_slugs}
     if not live:
         return [], []
-    pages = sorted(p for p in out_dir.glob("*.html") if p.is_file() and p.name != "index.html")
-    stale = [p for p in pages if p.name not in live]
+    pages = sorted(p for p in out_dir.glob("*.html") if p.is_file() and p.name.lower() != "index.html")
+    stale = [p for p in pages if key(p.name) not in live]
     if not stale:
         return [], []
+    # 今あるページと一覧が1件も重ならないのは、一覧の取り違えの疑いが強いので、数が少なくても消さない
+    if len(stale) == len(pages) and not allow_many:
+        return [], [p.name for p in stale]
     if len(stale) > 3 and len(stale) * 2 > len(pages) and not allow_many:
         return [], [p.name for p in stale]
     for p in stale:
@@ -350,7 +358,7 @@ def update_column_listing(columns):
     block = f"{start}\n{cards}          {end}"
     pattern = re.compile(re.escape(start) + r"[\s\S]*?" + re.escape(end))
     if pattern.search(s):
-        s = pattern.sub(block, s)
+        s = pattern.sub(lambda m: block, s)  # 関数で渡す（WP の値の中の \\ を置換の書式として解釈させない）
 
     # カテゴリ集計
     cat_counts = {}
@@ -384,7 +392,7 @@ def update_column_listing(columns):
         r'<script type="application/json" id="cx-column-data">[\s\S]*?</script>'
     )
     if data_pattern.search(s):
-        s = data_pattern.sub(data_tag, s)
+        s = data_pattern.sub(lambda m: data_tag, s)
 
     # ItemList JSON-LD
     ld = {
@@ -411,7 +419,7 @@ def update_column_listing(columns):
         r'<script type="application/ld\+json" id="column-itemlist-ld">[\s\S]*?</script>'
     )
     if ld_pattern.search(s):
-        s = ld_pattern.sub(ld_tag, s)
+        s = ld_pattern.sub(lambda m: ld_tag, s)
 
     LISTING_PATH.write_text(s, encoding="utf-8")
     print(f"  ✓ {LISTING_PATH.relative_to(ROOT)} 更新（{len(sorted_cols)}本・{len(sorted_cats)}カテゴリ）")
@@ -473,7 +481,7 @@ def main():
             for name in removed:
                 print(f"  − column/{name} を削除（WordPress の一覧に無い）")
             if kept:
-                print(f"::warning::WordPress の一覧に無いページが {len(kept)} 件あります（数が多いので消していません）。"
+                print(f"::warning::WordPress の一覧に無いページが {len(kept)} 件あります（数が多い、または一覧と1件も重ならないので消していません）。"
                       "消してよければ --allow-mass-prune を付けて実行してください", file=sys.stderr)
 
     # 一覧ページ更新（slug指定なし、dry-runでなく、skipされていない場合）

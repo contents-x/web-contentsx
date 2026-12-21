@@ -159,7 +159,39 @@ class BodyAndDates(unittest.TestCase):
         self.assertEqual(bc.safe_ymd("2026-05-04"), "2026-05-04")
 
     def test_index_is_not_a_column_slug(self):
-        self.assertEqual(bc.safe_slug("index"), "")
+        for s in ("index", "Index", "INDEX", "index."):
+            self.assertEqual(bc.safe_slug(s), "", s)
+
+    def test_links_always_get_noopener(self):
+        self.assertEqual(bc.sanitize_html('<a href="https://example.com" target="_blank" rel="opener nofollow">x</a>'),
+                         '<a href="https://example.com" target="_blank" rel="nofollow noopener">x</a>')
+
+    def test_image_url_cannot_carry_character_references(self):
+        self.assertEqual(bc.safe_image_url("https://contentsx.jp/a&#39;&#41;;position:fixed", "FB"), "FB")
+        self.assertEqual(bc.safe_image_url("https://contentsx.jp/a.webp\n", "FB"), "FB")
+
+
+class Listing(unittest.TestCase):
+    """一覧ページの差し替えは、WP の値を置換の書式として解釈しない"""
+
+    def test_backslashes_and_ampersands_are_literal(self):
+        cols = [{"id": 1, "slug": "a", "title_ja": "Q&A C:\\data", "date_ymd": "2026-02-01"},
+                {"id": 2, "slug": "b", "title_ja": r"\074script\076MARK()\074/script\076 C:\data \g<0>",
+                 "excerpt_ja": r"\074b\076", "category": r"\074i\076", "date": r"\074u\076", "date_ymd": "2026-01-01"}]
+        d = Path(tempfile.mkdtemp())
+        listing = d / "column.html"
+        self.addCleanup(lambda: (listing.unlink(), d.rmdir()))
+        listing.write_text(bc.LISTING_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+        with patch.object(bc, "LISTING_PATH", listing), patch.object(bc, "ROOT", d), patch("builtins.print"):
+            bc.update_column_listing(cols)
+        out = listing.read_text(encoding="utf-8")
+        self.assertNotIn("<script>MARK", out)
+        grid = out.split("<!-- BUILD:COLUMN_GRID -->")[1].split("<!-- /BUILD:COLUMN_GRID -->")[0]
+        self.assertIn(r"\074script\076MARK()\074/script\076 C:\data \g&lt;0&gt;", grid)
+        for tag in ("<script", "<b>", "<i>", "<u>"):
+            self.assertNotIn(tag, grid)
+        data = json.loads(re.search(r'id="cx-column-data">\n(.*?)\n</script>', out, re.S)[1])
+        self.assertEqual(data["featured"]["title"], "Q&A C:\\data")
 
 
 class PruneStalePages(unittest.TestCase):
@@ -184,6 +216,43 @@ class PruneStalePages(unittest.TestCase):
         d = self.folder(["a.html", "index.html"])
         self.assertEqual(bc.prune_stale_pages(d, []), ([], []))
         self.assertEqual(self.names(d), ["a.html", "index.html"])
+
+    def test_no_overlap_removes_nothing_without_the_flag(self):
+        d = self.folder(["a.html", "b.html", "index.html"])
+        self.assertEqual(bc.prune_stale_pages(d, ["zzz"]), ([], ["a.html", "b.html"]))
+        self.assertEqual(self.names(d), ["a.html", "b.html", "index.html"])
+
+    def test_same_page_under_another_spelling_is_kept(self):
+        import unicodedata
+        nfc = unicodedata.normalize("NFC", "マンガ広告ガイド")
+        d = self.folder([nfc + ".html", "abc.html", "old.html", "index.html"])
+        removed, kept = bc.prune_stale_pages(d, [unicodedata.normalize("NFD", nfc), "ABC"])
+        self.assertEqual((removed, kept), (["old.html"], []))
+
+    def test_boundary_of_the_many_rule(self):
+        d = self.folder([f"s{i}.html" for i in range(4)] + [f"l{i}.html" for i in range(4)])
+        removed, kept = bc.prune_stale_pages(d, [f"l{i}" for i in range(4)])   # 4件・ちょうど半分 → 消す
+        self.assertEqual((len(removed), kept), (4, []))
+
+    def run_main(self, argv, fail=()):
+        d = self.folder(["a.html", "b.html", "c.html", "old.html", "index.html"])
+
+        def build_one(col, all_cols, template):
+            if col["slug"] in fail:
+                raise ValueError("boom")
+            return col["slug"], "new"
+        cols = [{"id": i, "slug": s} for i, s in enumerate("abc")]
+        with patch.object(bc, "OUT_DIR", d), patch.object(bc, "ROOT", d), patch.object(bc, "fetch_columns_list", lambda: cols), \
+                patch.object(bc, "build_one", build_one), patch.object(bc, "update_column_listing", lambda c: None), \
+                patch("sys.argv", ["build-c-columns.py"] + argv), patch("builtins.print"):
+            bc.main()
+        return self.names(d)
+
+    def test_main_prunes_only_after_a_complete_successful_build(self):
+        self.assertNotIn("old.html", self.run_main([]))
+        self.assertNotIn("old.html", self.run_main(["--skip-listing"]))
+        for argv, fail in ((["--slug", "a"], ()), (["--dry-run"], ()), ([], ("b",))):
+            self.assertIn("old.html", self.run_main(argv, fail), (argv, fail))
 
     def test_many_at_once_needs_the_flag(self):
         files = [f"s{i}.html" for i in range(6)] + ["live.html", "index.html"]

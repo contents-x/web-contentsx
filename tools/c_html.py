@@ -99,11 +99,13 @@ class _Sanitizer(HTMLParser):
                 if value is None:
                     continue
             kept.append((name, value or ""))
+        if tag == "a":
+            # rel は opener を外し、noopener を必ず入れる（ここだけ bm_html.py より厳しい）
+            rel = [t for n, val in kept if n == "rel" for t in val.split() if t.lower() not in ("opener", "noopener")]
+            kept = [(n, val) for n, val in kept if n != "rel"] + [("rel", " ".join(rel + ["noopener"]))]
         attr_str = "".join(
             f' {n}="{html.escape(val, quote=True)}"' for n, val in kept
         )
-        if tag == "a" and not any(n == "rel" for n, _ in kept):
-            attr_str += ' rel="noopener"'
         slash = "/" if tag in _SELF_CLOSING else ""
         self.out.append(f"<{tag}{attr_str}{slash}>")
 
