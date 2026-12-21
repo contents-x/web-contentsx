@@ -13,7 +13,11 @@ import re
 import sys
 import urllib.parse
 import urllib.request
+from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from c_html import sanitize_html  # noqa: E402
 
 API_BASE = "https://cms.contentsx.jp/wp-json/contentsx/v1"
 SITE = "https://contentsx.jp"
@@ -104,9 +108,45 @@ def safe_image_url(u, fallback=""):
 
 def safe_slug(s):
     """URL パス用のスラッグ。区切り・引用符・山かっこを含むものは使わない"""
-    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%]", s) or s in (".", ".."):
+    # index は一覧ページ（column/index.html）と重なるので使わない
+    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%]", s) or s in (".", "..", "index"):
         return ""
     return s
+
+
+YMD = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def safe_ymd(value, fallback=""):
+    """実在する YYYY-MM-DD の日付だけを通す（meta 属性・JSON-LD にそのまま入るので、それ以外の形は使わない）"""
+    if isinstance(value, str) and YMD.fullmatch(value):
+        try:
+            date.fromisoformat(value)
+            return value
+        except ValueError:
+            pass
+    return fallback
+
+
+def prune_stale_pages(out_dir, live_slugs, *, allow_many=False):
+    """WordPress の一覧から外れたコラムのページを消す（取り下げた記事を公開し続けない）。
+
+    消すのは out_dir 直下の .html だけで、index.html は残す。一覧が空のとき（取得の失敗・設定の誤り）は何も消さない。
+    一度に消す数が多いとき（3件を超え、かつ今あるページの半分を超える）は、一覧の取り違えで全部消す事故を防ぐため、
+    allow_many が無ければ消さずに警告だけ出す。戻り値は (消したファイル名, 消さずに残したファイル名)。
+    """
+    live = {f"{slug}.html" for slug in live_slugs}
+    if not live:
+        return [], []
+    pages = sorted(p for p in out_dir.glob("*.html") if p.is_file() and p.name != "index.html")
+    stale = [p for p in pages if p.name not in live]
+    if not stale:
+        return [], []
+    if len(stale) > 3 and len(stale) * 2 > len(pages) and not allow_many:
+        return [], [p.name for p in stale]
+    for p in stale:
+        p.unlink()
+    return [p.name for p in stale], []
 
 
 def json_for_script(data, indent=2):
@@ -214,12 +254,14 @@ def build_one(col, all_cols, template):
     title = full.get("title_ja", "").strip()
     title_en = full.get("title_en", "").strip()
     excerpt = full.get("excerpt_ja", "").strip()
-    content_html = full.get("content", "") or ""
+    # 本文は許可したタグ・属性だけにする（script・イベント属性・javascript: の URL などは公開ページに出さない）
+    content_html = sanitize_html(full.get("content"))
     category = full.get("category", "コラム")
     thumbnail = safe_image_url(full.get("thumbnail", DEFAULT_THUMB), DEFAULT_THUMB)
-    date_ymd = full.get("date_ymd", "2026-01-01")
-    modified_ymd = full.get("modified_ymd", date_ymd)
-    date_display = full.get("date", date_ymd).replace("-", ".")
+    # 日付は meta 属性・JSON-LD・本文にそのまま入るので、YYYY-MM-DD の形だけを使う
+    date_ymd = safe_ymd(full.get("date_ymd"), "2026-01-01")
+    modified_ymd = safe_ymd(full.get("modified_ymd"), date_ymd)
+    date_display = date_ymd.replace("-", ".")
 
     def shorten(text):
         return text if len(text) <= 60 else text[:58] + "…"
@@ -380,6 +422,8 @@ def main():
     parser.add_argument("--slug", help="特定 slug のみ再生成", default=None)
     parser.add_argument("--dry-run", action="store_true", help="ファイル書き込みせず出力のみ")
     parser.add_argument("--skip-listing", action="store_true", help="column.html 一覧の更新をスキップ")
+    parser.add_argument("--allow-mass-prune", action="store_true",
+                        help="一覧に無いページが多くても消す（既定は、数が多いと消さずに警告する）")
     args = parser.parse_args()
 
     if not TEMPLATE_PATH.exists():
@@ -403,6 +447,7 @@ def main():
         targets = all_cols
 
     generated = []
+    failed = 0
     for col in targets:
         try:
             slug, html_out = build_one(col, all_cols, template)
@@ -414,9 +459,22 @@ def main():
                 print(f"  ✓ {out_path.relative_to(ROOT)}  ({len(html_out)} chars)")
             generated.append(slug)
         except Exception as e:
+            failed += 1
             print(f"  × {col.get('slug', col.get('id'))}: {e}", file=sys.stderr)
 
     print(f"\n{len(generated)}本生成完了")
+
+    # 一覧から外れたコラムのページを消す（全件のビルドがすべて成功したときだけ。一部でも失敗した回は消さない）
+    if not args.slug and not args.dry_run:
+        if failed:
+            print(f"::warning::{failed}本の生成に失敗したため、古いページの片付けは行いません", file=sys.stderr)
+        else:
+            removed, kept = prune_stale_pages(OUT_DIR, generated, allow_many=args.allow_mass_prune)
+            for name in removed:
+                print(f"  − column/{name} を削除（WordPress の一覧に無い）")
+            if kept:
+                print(f"::warning::WordPress の一覧に無いページが {len(kept)} 件あります（数が多いので消していません）。"
+                      "消してよければ --allow-mass-prune を付けて実行してください", file=sys.stderr)
 
     # 一覧ページ更新（slug指定なし、dry-runでなく、skipされていない場合）
     if not args.slug and not args.dry_run and not args.skip_listing:

@@ -3,6 +3,7 @@ python3 -m unittest discover -s tests -p test_build_c_columns.py"""
 import importlib.util
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -112,6 +113,87 @@ class SeoFields(unittest.TestCase):
         page = self.build(seo_title="{{CONTENT}}", seo_description="{{SLUG}}", content="<p>本文</p>")
         self.assertIn("<title>{{CONTENT}}｜ContentsX</title>", page)
         self.assertIn('<meta name="description" content="{{SLUG}}">', page)
+
+
+
+class BodyAndDates(unittest.TestCase):
+    """本文は許可したタグだけ、日付は YYYY-MM-DD だけを公開ページに出す"""
+
+    def build(self, **fields):
+        full = dict({"id": 7, "slug": "body-check", "title_ja": "記事タイトル", "excerpt_ja": "抜粋",
+                     "content": "<p>Body</p>"}, **fields)
+        with patch.object(bc, "fetch_column_full", lambda col_id: full):
+            return bc.build_one({"id": 7}, [], bc.TEMPLATE_PATH.read_text(encoding="utf-8"))[1]
+
+    def test_body_markup_is_reduced_to_the_allowlist(self):
+        page = self.build(content=(
+            '<h2 onclick="MARK1()">見出しA</h2><p style="x" data-en="&lt;img src=x onerror=MARK2&gt;" data-ja="&lt;">本文</p>'
+            '<script>MARK3()</script><img src="x" onerror="MARK4()"><a href="javascript:MARK5()">a</a>'
+            '<a href="&#1;javascript:MARK6()">b</a><iframe src="https://example.com/MARK7"></iframe>'
+            '<svg onload="MARK8()"></svg><h2>見出しB</h2><a href="https://example.com/ok" class="k">c</a>'))
+        for n in range(1, 9):
+            self.assertNotIn(f"MARK{n}", page)
+        self.assertNotIn("data-en=\"&lt;img", page)
+        # 通常の本文と目次は今までどおり
+        self.assertIn('<h2 id="sec-1">見出しA</h2>', page)
+        self.assertIn('<a href="#sec-2">見出しB</a>', page)
+        self.assertIn('<a href="https://example.com/ok" class="k" rel="noopener">c</a>', page)
+
+    def test_ordinary_article_markup_is_kept(self):
+        body = ('<h2 id="a">A</h2><p>t <strong>s</strong> <em>e</em></p><ul><li>1</li></ul>'
+                '<figure><img src="https://cms.contentsx.jp/a.webp" alt="x" width="10" height="5"/><figcaption>c</figcaption></figure>'
+                '<table><thead><tr><th scope="col">h</th></tr></thead><tbody><tr><td colspan="2">d</td></tr></tbody></table>'
+                '<blockquote>q</blockquote><h3>B</h3>')
+        self.assertEqual(bc.sanitize_html(body), body)
+
+    def test_dates_must_be_real_ymd(self):
+        bad = '2026-01-01"><script>MARK9()</script><meta x="'
+        page = self.build(date_ymd=bad, modified_ymd=bad, date=bad)
+        self.assertNotIn("MARK9", page)
+        self.assertIn('content="2026-01-01T09:00:00+09:00"', page)
+        page = self.build(date_ymd="2026-05-04", modified_ymd="2026-13-40", date="<b>x</b>")
+        self.assertIn('"dateModified": "2026-05-04T09:00:00+09:00"', page)
+        self.assertIn("2026.05.04 · ContentsX編集部", page)
+        for v in (None, 20260504, "2026-5-4", "2026-02-30", "2026-05-04\n"):
+            self.assertEqual(bc.safe_ymd(v, "FB"), "FB", v)
+        self.assertEqual(bc.safe_ymd("2026-05-04"), "2026-05-04")
+
+    def test_index_is_not_a_column_slug(self):
+        self.assertEqual(bc.safe_slug("index"), "")
+
+
+class PruneStalePages(unittest.TestCase):
+    """WordPress の一覧から外れたコラムのページを消す。取り違えで全部消さない"""
+
+    def folder(self, names):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: [p.unlink() for p in d.iterdir()] and None or d.rmdir())
+        for n in names:
+            (d / n).write_text("x", encoding="utf-8")
+        return d
+
+    def names(self, d):
+        return sorted(p.name for p in d.iterdir())
+
+    def test_removes_only_pages_missing_from_the_list(self):
+        d = self.folder(["a.html", "b.html", "c.html", "index.html", "note.txt"])
+        self.assertEqual(bc.prune_stale_pages(d, ["a", "b"]), (["c.html"], []))
+        self.assertEqual(self.names(d), ["a.html", "b.html", "index.html", "note.txt"])
+
+    def test_empty_list_removes_nothing(self):
+        d = self.folder(["a.html", "index.html"])
+        self.assertEqual(bc.prune_stale_pages(d, []), ([], []))
+        self.assertEqual(self.names(d), ["a.html", "index.html"])
+
+    def test_many_at_once_needs_the_flag(self):
+        files = [f"s{i}.html" for i in range(6)] + ["live.html", "index.html"]
+        d = self.folder(files)
+        removed, kept = bc.prune_stale_pages(d, ["live"])
+        self.assertEqual((removed, len(kept)), ([], 6))
+        self.assertEqual(self.names(d), sorted(files))
+        removed, kept = bc.prune_stale_pages(d, ["live"], allow_many=True)
+        self.assertEqual((len(removed), kept), (6, []))
+        self.assertEqual(self.names(d), ["index.html", "live.html"])
 
 
 if __name__ == "__main__":
