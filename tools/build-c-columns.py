@@ -96,7 +96,7 @@ def json_text(s):
 # WordPress の値は管理画面の乗っ取りで書き換えられうる前提で扱う（docs/operations/SECURITY.md P1）。
 # サムネイルは meta 属性・JSON-LD・CSS url() の3か所にそのまま入るため、エスケープではなく
 # 「許可したホストの https で、引用符・括弧・空白・山かっこ・バックスラッシュ・&（文字参照で括弧を作れる）を含まない」URLだけを通す。
-SAFE_IMAGE_URL = re.compile(r"^https://(?:cms\.)?contentsx\.jp/[^\s\"'<>\\()&]*\Z")
+SAFE_IMAGE_URL = re.compile(r"^https://(?:cms\.)?contentsx\.jp/[^\s\"'<>\\()&\x00-\x1f\x7f]*\Z")
 DEFAULT_THUMB = "https://contentsx.jp/material/images/og/og-index.webp"
 
 
@@ -110,7 +110,7 @@ def safe_image_url(u, fallback=""):
 def safe_slug(s):
     """URL パス用のスラッグ。区切り・引用符・山かっこを含むものは使わない"""
     # index は一覧ページ（column/index.html）と重なるので使わない
-    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%]", s) or s in (".", "..") or s.lower().rstrip(".") == "index":
+    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%&\x00-\x1f\x7f]", s) or s in (".", "..") or s.lower().rstrip(".") == "index":
         return ""
     return s
 
@@ -129,12 +129,18 @@ def safe_ymd(value, fallback=""):
     return fallback
 
 
-def prune_stale_pages(out_dir, live_slugs, *, allow_many=False):
+def existing_pages(out_dir):
+    """片付けの対象になりうるページ（out_dir 直下の .html。index.html は除く）"""
+    return sorted(p for p in out_dir.glob("*.html") if p.is_file() and p.name.lower() != "index.html")
+
+
+def prune_stale_pages(out_dir, live_slugs, *, allow_many=False, before=None):
     """WordPress の一覧から外れたコラムのページを消す（取り下げた記事を公開し続けない）。
 
     消すのは out_dir 直下の .html だけで、index.html は残す。一覧が空のとき（取得の失敗・設定の誤り）は何も消さない。
     今あるページと一覧が1件も重ならないとき・一度に消す数が多いとき（3件を超え、かつ今あるページの半分を超える）は、一覧の取り違えで全部消す事故を防ぐため、
-    allow_many が無ければ消さずに警告だけ出す。戻り値は (消したファイル名, 消さずに残したファイル名)。
+    allow_many が無ければ消さずに警告だけ出す。before は今回のビルドが書き込む前にあったページ（existing_pages の結果。
+    省くと今のフォルダの中身）で、「重ならない」「半分を超える」はこれと比べる。戻り値は (消したファイル名, 消さずに残したファイル名)。
     """
     def key(name):
         # macOS とLinux でファイル名の扱い（濁点の表し方・大文字小文字）が違っても、同じページを別物と見なさない
@@ -143,7 +149,7 @@ def prune_stale_pages(out_dir, live_slugs, *, allow_many=False):
     live = {key(f"{slug}.html") for slug in live_slugs}
     if not live:
         return [], []
-    pages = sorted(p for p in out_dir.glob("*.html") if p.is_file() and p.name.lower() != "index.html")
+    pages = existing_pages(out_dir) if before is None else [p for p in before if p.is_file()]
     stale = [p for p in pages if key(p.name) not in live]
     if not stale:
         return [], []
@@ -347,6 +353,8 @@ def update_column_listing(columns):
     s = LISTING_PATH.read_text(encoding="utf-8")
 
     # 日付降順 (date_ymd)
+    # URL にできないスラッグの記事はページが作られないので、一覧にも出さない
+    columns = [c for c in columns if safe_slug(c.get("slug", ""))]
     sorted_cols = sorted(columns, key=lambda c: c.get("date_ymd", ""), reverse=True)
     featured = sorted_cols[0] if sorted_cols else None
     rest = sorted_cols[1:] if featured else sorted_cols
@@ -454,6 +462,7 @@ def main():
     else:
         targets = all_cols
 
+    before = existing_pages(OUT_DIR)
     generated = []
     failed = 0
     for col in targets:
@@ -477,7 +486,7 @@ def main():
         if failed:
             print(f"::warning::{failed}本の生成に失敗したため、古いページの片付けは行いません", file=sys.stderr)
         else:
-            removed, kept = prune_stale_pages(OUT_DIR, generated, allow_many=args.allow_mass_prune)
+            removed, kept = prune_stale_pages(OUT_DIR, generated, allow_many=args.allow_mass_prune, before=before)
             for name in removed:
                 print(f"  − column/{name} を削除（WordPress の一覧に無い）")
             if kept:

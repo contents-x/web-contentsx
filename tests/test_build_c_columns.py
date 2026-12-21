@@ -39,7 +39,7 @@ class SafeSlug(unittest.TestCase):
             self.assertEqual(bc.safe_slug(s), s)
 
     def test_rejects_path_and_markup(self):
-        for s in ("../index", "a/b", 'x"><script>', "a b", "", None, "..", "a%2Fb", "a#b"):
+        for s in ("../index", "a/b", 'x"><script>', "a b", "", None, "..", "a%2Fb", "a#b", "a\x01b", "a&quot;b"):
             self.assertEqual(bc.safe_slug(s), "", s)
 
 
@@ -165,10 +165,12 @@ class BodyAndDates(unittest.TestCase):
     def test_links_always_get_noopener(self):
         self.assertEqual(bc.sanitize_html('<a href="https://example.com" target="_blank" rel="opener nofollow">x</a>'),
                          '<a href="https://example.com" target="_blank" rel="nofollow noopener">x</a>')
+        self.assertEqual(bc.sanitize_html('<a href="/x" rel="OPENER">x</a>'), '<a href="/x" rel="noopener">x</a>')
 
     def test_image_url_cannot_carry_character_references(self):
         self.assertEqual(bc.safe_image_url("https://contentsx.jp/a&#39;&#41;;position:fixed", "FB"), "FB")
         self.assertEqual(bc.safe_image_url("https://contentsx.jp/a.webp\n", "FB"), "FB")
+        self.assertEqual(bc.safe_image_url("https://contentsx.jp/a\x01b.webp", "FB"), "FB")
 
 
 class Listing(unittest.TestCase):
@@ -176,6 +178,7 @@ class Listing(unittest.TestCase):
 
     def test_backslashes_and_ampersands_are_literal(self):
         cols = [{"id": 1, "slug": "a", "title_ja": "Q&A C:\\data", "date_ymd": "2026-02-01"},
+                {"id": 3, "slug": "bad slug", "title_ja": "NOPAGE", "date_ymd": "2026-01-02"},
                 {"id": 2, "slug": "b", "title_ja": r"\074script\076MARK()\074/script\076 C:\data \g<0>",
                  "excerpt_ja": r"\074b\076", "category": r"\074i\076", "date": r"\074u\076", "date_ymd": "2026-01-01"}]
         d = Path(tempfile.mkdtemp())
@@ -188,6 +191,8 @@ class Listing(unittest.TestCase):
         self.assertNotIn("<script>MARK", out)
         grid = out.split("<!-- BUILD:COLUMN_GRID -->")[1].split("<!-- /BUILD:COLUMN_GRID -->")[0]
         self.assertIn(r"\074script\076MARK()\074/script\076 C:\data \g&lt;0&gt;", grid)
+        self.assertNotIn("NOPAGE", out)
+        self.assertNotIn('href="/column/"', grid)
         for tag in ("<script", "<b>", "<i>", "<u>"):
             self.assertNotIn(tag, grid)
         data = json.loads(re.search(r'id="cx-column-data">\n(.*?)\n</script>', out, re.S)[1])
@@ -234,14 +239,23 @@ class PruneStalePages(unittest.TestCase):
         removed, kept = bc.prune_stale_pages(d, [f"l{i}" for i in range(4)])   # 4件・ちょうど半分 → 消す
         self.assertEqual((len(removed), kept), (4, []))
 
-    def run_main(self, argv, fail=()):
-        d = self.folder(["a.html", "b.html", "c.html", "old.html", "index.html"])
+    def test_index_page_is_kept_in_any_case(self):
+        d = self.folder(["a.html", "old.html", "Index.html"])
+        self.assertEqual(bc.prune_stale_pages(d, ["a"], allow_many=True), (["old.html"], []))
+
+    def test_main_does_not_prune_when_the_list_matches_no_existing_page(self):
+        # 一覧の取り違え: 今あるページと1件も重ならない → 新しいページは書くが、今あるページは消さない
+        self.assertEqual(self.run_main([], slugs="xy", files=["a.html", "b.html", "index.html"]),
+                         ["a.html", "b.html", "index.html", "x.html", "y.html"])
+
+    def run_main(self, argv, fail=(), slugs="abc", files=("a.html", "b.html", "c.html", "old.html", "index.html")):
+        d = self.folder(list(files))
 
         def build_one(col, all_cols, template):
             if col["slug"] in fail:
                 raise ValueError("boom")
             return col["slug"], "new"
-        cols = [{"id": i, "slug": s} for i, s in enumerate("abc")]
+        cols = [{"id": i, "slug": s} for i, s in enumerate(slugs)]
         with patch.object(bc, "OUT_DIR", d), patch.object(bc, "ROOT", d), patch.object(bc, "fetch_columns_list", lambda: cols), \
                 patch.object(bc, "build_one", build_one), patch.object(bc, "update_column_listing", lambda c: None), \
                 patch("sys.argv", ["build-c-columns.py"] + argv), patch("builtins.print"):
