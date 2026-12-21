@@ -11,9 +11,14 @@ import html
 import json
 import re
 import sys
+import unicodedata
 import urllib.parse
 import urllib.request
+from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from c_html import sanitize_html  # noqa: E402
 
 API_BASE = "https://cms.contentsx.jp/wp-json/contentsx/v1"
 SITE = "https://contentsx.jp"
@@ -90,8 +95,8 @@ def json_text(s):
 
 # WordPress の値は管理画面の乗っ取りで書き換えられうる前提で扱う（docs/operations/SECURITY.md P1）。
 # サムネイルは meta 属性・JSON-LD・CSS url() の3か所にそのまま入るため、エスケープではなく
-# 「許可したホストの https で、引用符・括弧・空白・山かっこ・バックスラッシュを含まない」URLだけを通す。
-SAFE_IMAGE_URL = re.compile(r"^https://(?:cms\.)?contentsx\.jp/[^\s\"'<>\\()]*$")
+# 「許可したホストの https で、引用符・括弧・空白・山かっこ・バックスラッシュ・&（文字参照で括弧を作れる）を含まない」URLだけを通す。
+SAFE_IMAGE_URL = re.compile(r"^https://(?:cms\.)?contentsx\.jp/[^\s\"'<>\\()&\x00-\x1f\x7f]*\Z")
 DEFAULT_THUMB = "https://contentsx.jp/material/images/og/og-index.webp"
 
 
@@ -104,9 +109,58 @@ def safe_image_url(u, fallback=""):
 
 def safe_slug(s):
     """URL パス用のスラッグ。区切り・引用符・山かっこを含むものは使わない"""
-    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%]", s) or s in (".", ".."):
+    # index は一覧ページ（column/index.html）と重なるので使わない
+    if not isinstance(s, str) or not s or re.search(r"[\s/\\\"'<>?#%&\x00-\x1f\x7f]", s) or s in (".", "..") or s.lower().rstrip(".") == "index":
         return ""
     return s
+
+
+YMD = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def safe_ymd(value, fallback=""):
+    """実在する YYYY-MM-DD の日付だけを通す（meta 属性・JSON-LD にそのまま入るので、それ以外の形は使わない）"""
+    if isinstance(value, str) and YMD.fullmatch(value):
+        try:
+            date.fromisoformat(value)
+            return value
+        except ValueError:
+            pass
+    return fallback
+
+
+def existing_pages(out_dir):
+    """片付けの対象になりうるページ（out_dir 直下の .html。index.html は除く）"""
+    return sorted(p for p in out_dir.glob("*.html") if p.is_file() and p.name.lower() != "index.html")
+
+
+def prune_stale_pages(out_dir, live_slugs, *, allow_many=False, before=None):
+    """WordPress の一覧から外れたコラムのページを消す（取り下げた記事を公開し続けない）。
+
+    消すのは out_dir 直下の .html だけで、index.html は残す。一覧が空のとき（取得の失敗・設定の誤り）は何も消さない。
+    今あるページと一覧が1件も重ならないとき・一度に消す数が多いとき（3件を超え、かつ今あるページの半分を超える）は、一覧の取り違えで全部消す事故を防ぐため、
+    allow_many が無ければ消さずに警告だけ出す。before は今回のビルドが書き込む前にあったページ（existing_pages の結果。
+    省くと今のフォルダの中身）で、「重ならない」「半分を超える」はこれと比べる。戻り値は (消したファイル名, 消さずに残したファイル名)。
+    """
+    def key(name):
+        # macOS とLinux でファイル名の扱い（濁点の表し方・大文字小文字）が違っても、同じページを別物と見なさない
+        return unicodedata.normalize("NFC", name).lower()
+
+    live = {key(f"{slug}.html") for slug in live_slugs}
+    if not live:
+        return [], []
+    pages = existing_pages(out_dir) if before is None else [p for p in before if p.is_file()]
+    stale = [p for p in pages if key(p.name) not in live]
+    if not stale:
+        return [], []
+    # 今あるページと一覧が1件も重ならないのは、一覧の取り違えの疑いが強いので、数が少なくても消さない
+    if len(stale) == len(pages) and not allow_many:
+        return [], [p.name for p in stale]
+    if len(stale) > 3 and len(stale) * 2 > len(pages) and not allow_many:
+        return [], [p.name for p in stale]
+    for p in stale:
+        p.unlink()
+    return [p.name for p in stale], []
 
 
 def json_for_script(data, indent=2):
@@ -214,12 +268,14 @@ def build_one(col, all_cols, template):
     title = full.get("title_ja", "").strip()
     title_en = full.get("title_en", "").strip()
     excerpt = full.get("excerpt_ja", "").strip()
-    content_html = full.get("content", "") or ""
+    # 本文は許可したタグ・属性だけにする（script・イベント属性・javascript: の URL などは公開ページに出さない）
+    content_html = sanitize_html(full.get("content"))
     category = full.get("category", "コラム")
     thumbnail = safe_image_url(full.get("thumbnail", DEFAULT_THUMB), DEFAULT_THUMB)
-    date_ymd = full.get("date_ymd", "2026-01-01")
-    modified_ymd = full.get("modified_ymd", date_ymd)
-    date_display = full.get("date", date_ymd).replace("-", ".")
+    # 日付は meta 属性・JSON-LD・本文にそのまま入るので、YYYY-MM-DD の形だけを使う
+    date_ymd = safe_ymd(full.get("date_ymd"), "2026-01-01")
+    modified_ymd = safe_ymd(full.get("modified_ymd"), date_ymd)
+    date_display = date_ymd.replace("-", ".")
 
     def shorten(text):
         return text if len(text) <= 60 else text[:58] + "…"
@@ -297,6 +353,8 @@ def update_column_listing(columns):
     s = LISTING_PATH.read_text(encoding="utf-8")
 
     # 日付降順 (date_ymd)
+    # URL にできないスラッグの記事はページが作られないので、一覧にも出さない
+    columns = [c for c in columns if safe_slug(c.get("slug", ""))]
     sorted_cols = sorted(columns, key=lambda c: c.get("date_ymd", ""), reverse=True)
     featured = sorted_cols[0] if sorted_cols else None
     rest = sorted_cols[1:] if featured else sorted_cols
@@ -308,7 +366,7 @@ def update_column_listing(columns):
     block = f"{start}\n{cards}          {end}"
     pattern = re.compile(re.escape(start) + r"[\s\S]*?" + re.escape(end))
     if pattern.search(s):
-        s = pattern.sub(block, s)
+        s = pattern.sub(lambda m: block, s)  # 関数で渡す（WP の値の中の \\ を置換の書式として解釈させない）
 
     # カテゴリ集計
     cat_counts = {}
@@ -342,7 +400,7 @@ def update_column_listing(columns):
         r'<script type="application/json" id="cx-column-data">[\s\S]*?</script>'
     )
     if data_pattern.search(s):
-        s = data_pattern.sub(data_tag, s)
+        s = data_pattern.sub(lambda m: data_tag, s)
 
     # ItemList JSON-LD
     ld = {
@@ -369,7 +427,7 @@ def update_column_listing(columns):
         r'<script type="application/ld\+json" id="column-itemlist-ld">[\s\S]*?</script>'
     )
     if ld_pattern.search(s):
-        s = ld_pattern.sub(ld_tag, s)
+        s = ld_pattern.sub(lambda m: ld_tag, s)
 
     LISTING_PATH.write_text(s, encoding="utf-8")
     print(f"  ✓ {LISTING_PATH.relative_to(ROOT)} 更新（{len(sorted_cols)}本・{len(sorted_cats)}カテゴリ）")
@@ -380,6 +438,8 @@ def main():
     parser.add_argument("--slug", help="特定 slug のみ再生成", default=None)
     parser.add_argument("--dry-run", action="store_true", help="ファイル書き込みせず出力のみ")
     parser.add_argument("--skip-listing", action="store_true", help="column.html 一覧の更新をスキップ")
+    parser.add_argument("--allow-mass-prune", action="store_true",
+                        help="一覧に無いページが多くても消す（既定は、数が多いと消さずに警告する）")
     args = parser.parse_args()
 
     if not TEMPLATE_PATH.exists():
@@ -402,7 +462,9 @@ def main():
     else:
         targets = all_cols
 
+    before = existing_pages(OUT_DIR)
     generated = []
+    failed = 0
     for col in targets:
         try:
             slug, html_out = build_one(col, all_cols, template)
@@ -414,9 +476,22 @@ def main():
                 print(f"  ✓ {out_path.relative_to(ROOT)}  ({len(html_out)} chars)")
             generated.append(slug)
         except Exception as e:
+            failed += 1
             print(f"  × {col.get('slug', col.get('id'))}: {e}", file=sys.stderr)
 
     print(f"\n{len(generated)}本生成完了")
+
+    # 一覧から外れたコラムのページを消す（全件のビルドがすべて成功したときだけ。一部でも失敗した回は消さない）
+    if not args.slug and not args.dry_run:
+        if failed:
+            print(f"::warning::{failed}本の生成に失敗したため、古いページの片付けは行いません", file=sys.stderr)
+        else:
+            removed, kept = prune_stale_pages(OUT_DIR, generated, allow_many=args.allow_mass_prune, before=before)
+            for name in removed:
+                print(f"  − column/{name} を削除（WordPress の一覧に無い）")
+            if kept:
+                print(f"::warning::WordPress の一覧に無いページが {len(kept)} 件あります（数が多い、または一覧と1件も重ならないので消していません）。"
+                      "消してよければ --allow-mass-prune を付けて実行してください", file=sys.stderr)
 
     # 一覧ページ更新（slug指定なし、dry-runでなく、skipされていない場合）
     if not args.slug and not args.dry_run and not args.skip_listing:
