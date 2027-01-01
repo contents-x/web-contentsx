@@ -1,0 +1,74 @@
+:root{--blue:#1356e8;--blueDeep:#063fbb;--light:#eaf5ff;--sub:#425978;--rule:#d8e4f4;--shade:0 12px 34px #0f387608;--pagepad:4rem}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{font:16px/1.7 "Hiragino Kaku Gothic ProN","Yu Gothic Medium",Meiryo,sans-serif;color:#0b2244;background:#f8fbff;overflow-wrap:anywhere}
+body,h1,h2,p,ol,dl,dd{margin:0}
+.wrap{width:min(1140px,92%);margin:auto}
+button,input,select,textarea{font:inherit;color:inherit;accent-color:var(--blue)}
+a{color:var(--blueDeep);text-underline-offset:4px}
+a:hover{text-decoration:underline} :focus-visible{outline:3px solid #b77700;outline-offset:4px}
+header,footer{background:white}header{border-bottom:1px solid var(--rule)}
+header .wrap,footer .wrap{display:flex;align-items:center;justify-content:space-between;padding:1rem 0;gap:.6rem;flex-wrap:wrap;font-size:.88rem}
+header a,footer a,.reach a,.btn{text-decoration:none}
+.brand{color:#0b2244;display:flex;align-items:center;font-size:1.4rem;letter-spacing:.02em;font-weight:800;gap:.5rem}
+.crumb{display:flex;gap:.75rem;align-items:center;font-size:.86rem;color:var(--sub);padding-top:1rem}
+.crumb a:after{content:"／";padding-left:.75rem;color:#7991b1}
+.kicker{color:var(--blueDeep);display:flex;align-items:center;gap:.6rem;font-weight:bold}
+.kicker:before{content:"";display:block;background:#ffd233;width:2rem;height:4px}
+h1{line-height:1.4;margin:.9rem 0 1.25rem;text-wrap:balance}
+h2{line-height:1.55;font-size:1.2rem;margin-bottom:.7rem}
+.side-card{margin-top:2rem}
+.form-frame{min-width:0;background:#fff}
+.form-frame input,.topic-opt,.consent,button{cursor:pointer}
+.form-frame input:not([type=checkbox],[type=radio]){cursor:text}
+.form-frame em{font-style:normal}
+.form-frame>section{scroll-margin:2rem}
+.btn{display:flex;align-items:center;justify-content:center;min-height:52px;color:white;background:var(--blue);font-weight:bold;border:2px solid var(--blue);border-radius:99px;padding:.75rem 1.6rem;text-align:center}
+.btn:hover{background:var(--blueDeep)}.outline{color:var(--blueDeep);background:white}.btn.outline:hover{background:var(--light)}
+.btn:disabled{opacity:.6;cursor:wait}
+#confirm-list{display:grid;grid-template-columns:9em 1fr}
+#confirm-list>*{padding:1rem .3rem;border-bottom:1px solid var(--rule)}
+#confirm-list dt{font-weight:bold}#sent a{margin-top:1.5rem}
+.contact-layout{display:grid;grid-template-columns:34.5% 59%;gap:6.5%;padding-block:3.4rem var(--pagepad)}
+.contact-column h1{font-size:clamp(1.95rem,2.7vw,2.8rem);letter-spacing:0}
+.contact-column>p{font-size:1.02rem}
+.contact-column .art{width:min(72%,255px);margin:1.4rem auto}
+.side-card{border-radius:16px;background:var(--light);padding:1.6rem}
+.side-card ol{padding-left:1.4rem;margin-top:.8rem}
+.side-card li{margin-top:.5rem}
+.side-card li::marker{font-weight:bold;color:var(--blue)}
+.reach{display:grid;justify-items:center;gap:.5rem;padding:1.5rem 0}
+.reach a{display:flex;align-items:center;gap:.6rem;color:var(--blue);font-weight:bold}
+.form-frame{padding:clamp(1.5rem,2.6vw,2.3rem);border-radius:20px;box-shadow:var(--shade);align-self:start;border:1px solid var(--rule)}
+.form-frame fieldset{border:none;min-width:0;padding:0;margin:0 0 1.6rem}
+#preview-notice{font-size:.88rem;line-height:1.75;color:#385270;margin-bottom:1.5rem;padding:.75rem 1rem;border-radius:10px;background:#f2f7ff}
+#preview-notice a{margin-left:.25rem}
+.form-frame legend{margin:0 0 1rem;font-size:1.15rem;font-weight:bold;padding:0}
+.topic-list,.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem}
+.topic-opt{border:1px solid #cad7ea;border-radius:12px;cursor:pointer;display:flex;align-items:center;gap:.7rem;padding:.95rem .85rem}
+.topic-opt:has(:checked){border-color:var(--blue);background:#f3f8ff;box-shadow:inset 0 0 0 1px var(--blue)}
+.topic-opt:has(:checked) b{color:var(--blueDeep)}
+.topic-opt input,.consent input{flex:none;width:1.15rem;height:1.15rem;margin:0}
+.topic-opt small{display:block;color:#536784;font-size:.85rem;line-height:1.5}
+.form-grid{gap:1.2rem 1rem}
+.form-label{display:flex;align-items:center;gap:.7rem;font-weight:bold;font-size:.97rem;margin-bottom:.43rem}
+.form-frame em,.opt-tag{font-size:.75rem;font-weight:bold;color:#ac341d;background:#ffede7;padding:.2em .52em;border-radius:4px;line-height:1.4}
+.opt-tag{color:#465e7c;background:#eef3f8}
+.form-field{display:block;min-width:0}
+.form-field input,.form-field textarea,.form-field select{width:100%;padding:.7em;border-radius:9px;font-size:1rem;border:1px solid #b7c9df;line-height:1.6;background-color:white}
+.form-field select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,#3e5a79 50%),linear-gradient(135deg,#3e5a79 50%,transparent 50%);background-size:6px 6px;background-position:calc(100% - 21px) 50%,calc(100% - 15px) 50%;background-repeat:no-repeat;padding-right:2.25rem}
+.form-field textarea{resize:vertical;display:block}
+.is-wide{grid-column:1/-1}
+.hp-field{display:none}
+.consent{display:flex;align-items:center;gap:.65rem;justify-content:center;margin:1.65rem 0;font-size:.91rem}
+.consent .req{margin-left:.55rem;white-space:nowrap}
+.form-submit{width:min(100%,350px);margin:auto}
+.form-note{font-size:.86rem;text-align:center;margin-top:1rem;color:var(--sub)}
+#confirm-list dt{font-size:.95rem}
+#confirm-list dd{white-space:pre-wrap}
+#confirm-note{margin-block:1.25rem}
+.confirm-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:1rem}
+.form-frame h2{font-size:1.55rem}
+
+@media(max-width:960px){.contact-layout{grid-template-columns:1fr;gap:1.4rem;padding-block:1.7rem}.wrap{max-width:680px}.side-card{padding:1rem;margin-top:1rem}.reach{display:flex;flex-wrap:wrap;justify-content:space-between;padding:.75rem 0 0}}
+@media(max-width:650px){.form-grid,.topic-list,#confirm-list{grid-template-columns:minmax(0,1fr)}.topic-list{gap:.5rem}.topic-opt{padding:.75rem}.form-frame{padding:1.1rem}.brand{font-size:1.15rem}.brand svg{width:32px;height:32px}header .wrap{font-size:.76rem}#confirm-list dt{padding-bottom:0;border:0}#confirm-list dd{padding-top:.2rem}.confirm-buttons .btn{width:100%}.contact-column h1{font-size:1.68rem}.reach{font-size:.9rem}}
