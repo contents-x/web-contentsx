@@ -87,7 +87,7 @@ const form=$('#contact-form'),confirmation=$('#confirm-form'),real=location.orig
  };
  if(!real)$('#preview-notice').hidden=false;
  if(source==='estimate'){
-   Object.assign(topics.meeting,{title:'お見積もりのご相談',label:'お見積もりのご相談',submit:'見積もりを依頼する',placeholder:'利用人数・期間やご希望をお書きください。',next:['このフォームからご相談','担当者がご利用条件を確認','ご希望に合わせてお見積もりをご案内']});
+   Object.assign(topics.meeting,{title:'お見積もりのご相談',label:'お見積もりのご相談',submit:'見積もりを依頼する',thanks:'お見積もりのご依頼を受け付けました。',thanksNote:'ご利用条件を確認し、担当者からメールでご連絡します。',placeholder:'利用人数・期間やご希望をお書きください。',next:['このフォームからご相談','担当者がご利用条件を確認','ご希望に合わせてお見積もりをご案内']});
    const option=$('input[value="meeting"]',form).nextElementSibling;
    $('b',option).textContent='見積もり相談';
    $('small',option).textContent='利用人数・期間から試算';
