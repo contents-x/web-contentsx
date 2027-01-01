@@ -11,7 +11,14 @@ const entry=key=>{const path=campaign.get(key)||'';return /^\/(?:[a-z0-9-]+\.htm
 const replaceQuery=(key,val)=>{
   const url=new URL(location.href);
   if(val)url.searchParams.set(key,val);else url.searchParams.delete(key);
-  history.replaceState(null,'',url);
+  if(key==='source'){
+    for(const k of ['people','months','files']){
+      const v=query.get(k);
+      if(val==='estimate'&&v!==null&&/^\d{1,6}$/.test(v))url.searchParams.set(k,v);
+      else url.searchParams.delete(k);
+    }
+  }
+  try{history.replaceState(history.state,'',url)}catch{ /* URLが更新できなくても入力を続ける */ }
 };
 if($('#contact-form')){
  const topics={
@@ -87,18 +94,35 @@ const form=$('#contact-form'),confirmation=$('#confirm-form'),real=location.orig
  };
  if(!real)$('#preview-notice').hidden=false;
  if(source==='estimate'){
+   const hint=document.createElement('small');
+   hint.id='topic-note';
+   hint.textContent='お問い合わせ内容は用件ごとに入力できます。この画面で元の用件を選び直すと、入力した内容に戻ります。';
+   form.elements.message.after(hint);
+   form.elements.message.setAttribute('aria-describedby',hint.id);
    Object.assign(topics.meeting,{title:'お見積もりのご相談',label:'お見積もりのご相談',submit:'見積もりを依頼する',thanks:'お見積もりのご依頼を受け付けました。',thanksNote:'ご利用条件を確認し、担当者からメールでご連絡します。',placeholder:'利用人数・期間やご希望をお書きください。',next:['このフォームからご相談','担当者がご利用条件を確認','ご希望に合わせてお見積もりをご案内']});
    const option=$('input[value="meeting"]',form).nextElementSibling;
    $('b',option).textContent='見積もり相談';
    $('small',option).textContent='利用人数・期間から試算';
  }
  form.elements.topic.value=initial;
- form.addEventListener('change',e=>{if(e.target.name==='topic')apply()});
  apply();
  const users=Number(query.get('people')),months=Number(query.get('months')),files=Number(query.get('files'));
  if(source==='estimate'&&Number.isInteger(users)&&users>0&&users<=999999&&Number.isInteger(months)&&[6,12].includes(months)&&Number.isInteger(files)&&files>=0&&files<=9999){
    form.elements.message.value=`以下の条件で見積もりを希望します。\nご利用人数　${users.toLocaleString('ja-JP')}名\nご利用期間　${months}か月\n動画の持ち出し　${files}本`;
  }
+ // 見積もり条件を別の用件に混ぜない。本文はこの画面を開いている間だけ保持。
+ let previousTopic=current();
+ const drafts=new Map();
+ form.addEventListener('change',e=>{
+   if(e.target.name!=='topic')return;
+   const id=current();
+   if(source==='estimate'&&id!==previousTopic){
+     drafts.set(previousTopic,form.elements.message.value);
+     form.elements.message.value=drafts.get(id)??'';
+     previousTopic=id;
+   }
+   apply();
+ });
  let sending=false,eventId;
  form.addEventListener('input',()=>{eventId=null});
  form.addEventListener('change',()=>{eventId=null});
@@ -161,7 +185,7 @@ const form=$('#contact-form'),confirmation=$('#confirm-form'),real=location.orig
      confirmation.hidden=true;
      $('#sent h2').textContent=topics[data.topic].thanks;
      $('#sent p').textContent=topics[data.topic].thanksNote;
-     $('#sent').hidden=false;$('#sent').focus();form.reset();
+     $('#sent').hidden=false;$('#sent').focus();form.reset();drafts.clear();
    }catch{
      $('#confirm-note').textContent='受付を確認できませんでした。入力内容は残っています。時間をおいてもう一度送信するか、office@contentsx.jp または 03-6261-0764 までご連絡ください。';
      button.disabled=false;$('#edit-form').disabled=false;
